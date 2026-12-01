@@ -237,17 +237,40 @@ final class DefaultMetricsBucketSerializerTest extends TestCase
         yield ['', "expected 3 ';'-separated parts, got 1"];
         yield ['{"start":"2023-11-14T22:13:20+00:00"}', "expected 3 ';'-separated parts, got 1"];
         yield ['1700000000;test:1:~:1', "expected 3 ';'-separated parts, got 2"];
-        yield ['1700000000;test:1:~:1;1700000060;extra', "expected 3 ';'-separated parts, got 4"];
-        yield ['not-a-timestamp;;~', "start 'not-a-timestamp' is not a timestamp"];
-        yield ['1700000000;;not-a-timestamp', "end 'not-a-timestamp' is not a timestamp"];
-        yield ['1700000000;test;~', "entry 'test': expected 3 or 4 ':'-separated fields"];
-        yield ['1700000000;test:1;~', "entry 'test:1': expected 3 or 4 ':'-separated fields"];
-        yield ['1700000000;test:1:~:1:2;~', "entry 'test:1:~:1:2': expected 3 or 4 ':'-separated fields"];
-        yield ['1700000000;real:1:~:1,;~', "entry '': expected 3 or 4 ':'-separated fields"];
-        yield ['1700000000;test:yes:~:1;~', "entry 'test:yes:~:1': outcome must be 1 or 0"];
+        yield ['1700000000;test;~', "entry 'test': expected at least 3 ':'-separated fields"];
+        yield ['1700000000;test:1;~', "entry 'test:1': expected at least 3 ':'-separated fields"];
         yield ['1700000000;test:1:~:many;~', "entry 'test:1:~:many': count must be a positive integer"];
         yield ['1700000000;test:1:~:0;~', "entry 'test:1:~:0': count must be a positive integer"];
         yield ['1700000000;test:1:~:-1;~', "entry 'test:1:~:-1': count must be a positive integer"];
+    }
+
+    /**
+     * Inputs earlier versions read without error are still read the same way.
+     *
+     * @dataProvider tolerantData
+     */
+    public function testDeserializeToleratesWhatEarlierVersionsTolerated(
+        string $serialized,
+        int $startTimestamp,
+        array $expectedToggles
+    ) {
+        $instance = new DefaultMetricsBucketSerializer();
+
+        $bucket = $instance->deserialize($serialized);
+        $bucket->setEndDate(new DateTimeImmutable('@1700000060'));
+
+        self::assertSame($startTimestamp, $bucket->getStartDate()->getTimestamp());
+        self::assertSame($expectedToggles, $bucket->jsonSerialize()['toggles']);
+    }
+
+    public function tolerantData(): iterable
+    {
+        yield 'extra part' => ['1700000000;test:1:~:2;1700000060;extra', 1700000000, ['test' => ['yes' => 2, 'no' => 0]]];
+        yield 'start not a timestamp' => ['not-a-timestamp;;~', 0, []];
+        yield 'end not a timestamp' => ['1700000000;;not-a-timestamp', 1700000000, []];
+        yield 'extra fields' => ['1700000000;test:1:~:2:extra;~', 1700000000, ['test' => ['yes' => 2, 'no' => 0]]];
+        yield 'empty entries' => ['1700000000;,real:1:~:1,,;~', 1700000000, ['real' => ['yes' => 1, 'no' => 0]]];
+        yield 'outcome not 1 or 0' => ['1700000000;test:yes:~:1;~', 1700000000, ['test' => ['yes' => 0, 'no' => 1]]];
     }
 
     private function bucketWithRepeatedEvaluations(int $evaluations): MetricsBucket

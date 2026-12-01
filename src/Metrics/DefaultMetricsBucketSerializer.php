@@ -40,13 +40,14 @@ final readonly class DefaultMetricsBucketSerializer implements MetricsBucketSeri
     }
 
     /**
-     * @throws InvalidValueException if the value isn't a serialized metrics bucket
+     * @throws InvalidValueException if the value is missing parts, an entry has fewer than 3 fields,
+     *                               or a count isn't a positive integer
      */
     #[Override]
     public function deserialize(string $serialized): MetricsBucket
     {
         $parts = explode(';', $serialized);
-        if (count($parts) !== 3) {
+        if (count($parts) < 3) {
             throw new InvalidValueException(sprintf(
                 "Invalid metrics bucket: expected 3 ';'-separated parts, got %d",
                 count($parts),
@@ -54,23 +55,12 @@ final readonly class DefaultMetricsBucketSerializer implements MetricsBucketSeri
         }
 
         [$startTimestamp, $serializedEntries, $endTimestamp] = $parts;
-        if (!ctype_digit($startTimestamp)) {
-            throw new InvalidValueException("Invalid metrics bucket: start '{$startTimestamp}' is not a timestamp");
-        }
-        if ($endTimestamp !== '~' && !ctype_digit($endTimestamp)) {
-            throw new InvalidValueException("Invalid metrics bucket: end '{$endTimestamp}' is not a timestamp");
-        }
-
         $bucket = new MetricsBucket(
             (new DateTimeImmutable())->setTimestamp((int) $startTimestamp),
             $endTimestamp === '~' ? null : (new DateTimeImmutable())->setTimestamp((int) $endTimestamp),
         );
 
-        if ($serializedEntries === '') {
-            return $bucket;
-        }
-
-        foreach (explode(',', $serializedEntries) as $entry) {
+        foreach (array_filter(explode(',', $serializedEntries)) as $entry) {
             $this->addEntry($bucket, $entry);
         }
 
@@ -80,17 +70,12 @@ final readonly class DefaultMetricsBucketSerializer implements MetricsBucketSeri
     private function addEntry(MetricsBucket $bucket, string $entry): void
     {
         $fields = explode(':', $entry);
-        if (count($fields) === 3) {
-            $fields[] = '1';
-        }
-        if (count($fields) !== 4) {
-            throw new InvalidValueException("Invalid metrics bucket entry '{$entry}': expected 3 or 4 ':'-separated fields");
+        if (count($fields) < 3) {
+            throw new InvalidValueException("Invalid metrics bucket entry '{$entry}': expected at least 3 ':'-separated fields");
         }
 
-        [$featureName, $success, $variantName, $count] = $fields;
-        if ($success !== '1' && $success !== '0') {
-            throw new InvalidValueException("Invalid metrics bucket entry '{$entry}': outcome must be 1 or 0");
-        }
+        [$featureName, $success, $variantName] = $fields;
+        $count = $fields[3] ?? '1';
         if (!ctype_digit($count) || (int) $count < 1) {
             throw new InvalidValueException("Invalid metrics bucket entry '{$entry}': count must be a positive integer");
         }
