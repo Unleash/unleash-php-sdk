@@ -86,6 +86,8 @@ The relevant methods will be called in the above example when their respective e
   implemented for any of the feature's strategies. Event object: `Unleash\Client\Event\FeatureToggleMissingStrategyHandlerEvent`
 - `\Unleash\Client\Event\UnleashEvents::FETCHING_DATA_FAILED` - when http communication with the Unleash server fails
   when fetching features. Event object: `Unleash\Client\Event\FetchingDataFailedEvent`
+- `\Unleash\Client\Event\UnleashEvents::METRICS_BUCKET_DESERIALIZATION_FAILED` - when the cached metrics bucket
+  can't be read. Event object: `Unleash\Client\Event\MetricsBucketDeserializationFailedEvent`
 - `\Unleash\Client\Event\UnleashEvents::IMPRESSION_DATA` - when the feature has impressions enabled.
   Event object: `Unleash\Client\Event\ImpressionDataEvent`
 
@@ -217,6 +219,38 @@ final class MyEventSubscriber implements EventSubscriberInterface
     public function onFetchingDataFailed(FetchingDataFailedEvent $event): void
     {
         $event->getException(); // returns the exception that caused the failure
+    }
+}
+```
+
+## METRICS_BUCKET_DESERIALIZATION_FAILED event
+
+Triggered when the metrics bucket stored in the metrics cache can't be read, for example because the cached value is
+corrupted. The bucket is discarded, so the metrics collected so far in the current interval are lost, and a new
+bucket is started.
+
+Example:
+
+```php
+<?php
+
+use Symfony\Component\EventDispatcher\EventSubscriberInterface;
+use Unleash\Client\Event\MetricsBucketDeserializationFailedEvent;
+use Unleash\Client\Event\UnleashEvents;
+
+final class MyEventSubscriber implements EventSubscriberInterface
+{
+    public static function getSubscribedEvents()
+    {
+        return [
+            UnleashEvents::METRICS_BUCKET_DESERIALIZATION_FAILED => 'onMetricsBucketDeserializationFailed',
+        ];
+    }
+
+    public function onMetricsBucketDeserializationFailed(MetricsBucketDeserializationFailedEvent $event): void
+    {
+        $event->getException(); // the exception describing what couldn't be read
+        $event->getSerializedBucket(); // the raw value from the cache
     }
 }
 ```

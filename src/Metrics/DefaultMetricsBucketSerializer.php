@@ -6,70 +6,65 @@ use DateTimeImmutable;
 use Override;
 use Unleash\Client\DTO\DefaultFeature;
 use Unleash\Client\DTO\DefaultVariant;
+use Unleash\Client\Exception\InvalidValueException;
 
+/**
+ * Format: `<start>;<entry>,<entry>,...;<end or ~>`, where each entry is
+ * `<feature>:<1|0>:<variant or ~>:<count>`. Entries without a count were written by
+ * earlier versions and represent a single evaluation.
+ */
 final readonly class DefaultMetricsBucketSerializer implements MetricsBucketSerializer
 {
-    /**
-     * Upper bound on the total number of records expanded from one serialized bucket.
-     */
-    public const DEFAULT_MAX_EVALUATIONS = 500_000;
+    private const NO_VARIANT = '~';
 
     /**
-     * Entries written before counts were added have no count and represent a single evaluation.
+     * Unleash only allows URL-friendly names, so none of these appear in names from the server,
+     * but bootstrapped names aren't validated.
      */
-    private const IMPLIED_COUNT = 1;
-
-    public function __construct(
-        private int $maxEvaluations = self::DEFAULT_MAX_EVALUATIONS,
-    ) {
-    }
+    private const ESCAPES = ['%' => '%25', ':' => '%3A', ',' => '%2C', ';' => '%3B'];
 
     #[Override]
     public function serialize(MetricsBucket $bucket): string
     {
         $counts = [];
         foreach ($bucket->getToggles() as $toggle) {
-            $variantName = $toggle->getVariant()?->getName() ?? '~';
-            $entry = "{$toggle->getFeature()->getName()}:";
-            $entry .= $toggle->isSuccess() ? '1' : '0';
-            $entry .= ":{$variantName}";
+            $entry = $this->escape($toggle->getFeature()->getName());
+            $entry .= $toggle->isSuccess() ? ':1:' : ':0:';
+            $entry .= $this->escapeVariant($toggle->getVariant()?->getName());
             $counts[$entry] ??= 0;
             ++$counts[$entry];
         }
 
-        $serialized = $bucket->getStartDate()->getTimestamp() . ';';
-        if (!count($counts)) {
-            $serialized .= ';';
-        }
+        $entries = [];
         foreach ($counts as $entry => $count) {
-            $serialized .= "{$entry}:{$count},";
+            $entries[] = "{$entry}:{$count}";
         }
-        $serialized = substr($serialized, 0, -1);
-        $serialized .= ';';
-        $serialized .= $bucket->getEndDate()?->getTimestamp() ?? '~';
 
-        return $serialized;
-    }
-
-    #[Override]
-    public function deserialize(string $serialized): MetricsBucket
-    {
-        return $this->parse($serialized) ?? new MetricsBucket(new DateTimeImmutable());
+        return $bucket->getStartDate()->getTimestamp()
+            . ';' . implode(',', $entries)
+            . ';' . ($bucket->getEndDate()?->getTimestamp() ?? '~');
     }
 
     /**
-     * Returns null if the interval boundaries can't be read.
+     * @throws InvalidValueException if the value isn't a serialized metrics bucket
      */
-    private function parse(string $serialized): ?MetricsBucket
+    #[Override]
+    public function deserialize(string $serialized): MetricsBucket
     {
         $parts = explode(';', $serialized);
         if (count($parts) !== 3) {
-            return null;
+            throw new InvalidValueException(sprintf(
+                "Invalid metrics bucket: expected 3 ';'-separated parts, got %d",
+                count($parts),
+            ));
         }
 
-        [$startTimestamp, $serializedToggles, $endTimestamp] = $parts;
-        if (!ctype_digit($startTimestamp) || ($endTimestamp !== '~' && !ctype_digit($endTimestamp))) {
-            return null;
+        [$startTimestamp, $serializedEntries, $endTimestamp] = $parts;
+        if (!ctype_digit($startTimestamp)) {
+            throw new InvalidValueException("Invalid metrics bucket: start '{$startTimestamp}' is not a timestamp");
+        }
+        if ($endTimestamp !== '~' && !ctype_digit($endTimestamp)) {
+            throw new InvalidValueException("Invalid metrics bucket: end '{$endTimestamp}' is not a timestamp");
         }
 
         $bucket = new MetricsBucket(
@@ -77,43 +72,63 @@ final readonly class DefaultMetricsBucketSerializer implements MetricsBucketSeri
             $endTimestamp === '~' ? null : (new DateTimeImmutable())->setTimestamp((int) $endTimestamp),
         );
 
-        $evaluations = 0;
-        $entries = array_filter(explode(',', $serializedToggles), static fn (string $entry): bool => $entry !== '');
-        foreach ($entries as $serializedToggle) {
-            $fields = explode(':', $serializedToggle);
-            if (count($fields) < 3) {
-                continue;
-            }
+        if ($serializedEntries === '') {
+            return $bucket;
+        }
 
-            $count = isset($fields[3]) && ctype_digit($fields[3]) ? (int) $fields[3] : self::IMPLIED_COUNT;
-
-            if ($evaluations + $count > $this->maxEvaluations) {
-                continue;
-            }
-
-            $evaluations += $count;
-            $this->addToggles($bucket, $fields[0], $fields[1] === '1', $fields[2], $count);
+        foreach (explode(',', $serializedEntries) as $entry) {
+            $this->addEntry($bucket, $entry);
         }
 
         return $bucket;
     }
 
-    private function addToggles(
-        MetricsBucket $bucket,
-        string $featureName,
-        bool $success,
-        string $variantName,
-        int $count,
-    ): void {
-        $feature = new DefaultFeature(name: $featureName, enabled: true, strategies: []);
-        $variant = $variantName === '~' ? null : new DefaultVariant($variantName, true);
+    private function addEntry(MetricsBucket $bucket, string $entry): void
+    {
+        $fields = explode(':', $entry);
+        if (count($fields) === 3) {
+            $fields[] = '1';
+        }
+        if (count($fields) !== 4) {
+            throw new InvalidValueException("Invalid metrics bucket entry '{$entry}': expected 3 or 4 ':'-separated fields");
+        }
 
-        for ($i = 0; $i < $count; ++$i) {
+        [$featureName, $success, $variantName, $count] = $fields;
+        if ($success !== '1' && $success !== '0') {
+            throw new InvalidValueException("Invalid metrics bucket entry '{$entry}': outcome must be 1 or 0");
+        }
+        if (!ctype_digit($count) || (int) $count < 1) {
+            throw new InvalidValueException("Invalid metrics bucket entry '{$entry}': count must be a positive integer");
+        }
+
+        $feature = new DefaultFeature(name: $this->unescape($featureName), enabled: true, strategies: []);
+        $variant = $variantName === self::NO_VARIANT ? null : new DefaultVariant($this->unescape($variantName), true);
+
+        for ($i = 0; $i < (int) $count; ++$i) {
             $bucket->addToggle(new MetricsBucketToggle(
                 feature: $feature,
-                success: $success,
+                success: $success === '1',
                 variant: $variant,
             ));
         }
+    }
+
+    private function escapeVariant(?string $variantName): string
+    {
+        return match ($variantName) {
+            null => self::NO_VARIANT,
+            self::NO_VARIANT => '%7E',
+            default => $this->escape($variantName),
+        };
+    }
+
+    private function escape(string $name): string
+    {
+        return strtr($name, self::ESCAPES);
+    }
+
+    private function unescape(string $name): string
+    {
+        return strtr($name, array_flip(self::ESCAPES) + ['%7E' => self::NO_VARIANT]);
     }
 }

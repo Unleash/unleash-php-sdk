@@ -6,6 +6,7 @@ use DateTimeImmutable;
 use PHPUnit\Framework\TestCase;
 use Unleash\Client\DTO\DefaultFeature;
 use Unleash\Client\DTO\DefaultVariant;
+use Unleash\Client\Exception\InvalidValueException;
 use Unleash\Client\Metrics\DefaultMetricsBucketSerializer;
 use Unleash\Client\Metrics\MetricsBucket;
 use Unleash\Client\Metrics\MetricsBucketToggle;
@@ -183,14 +184,52 @@ final class DefaultMetricsBucketSerializerTest extends TestCase
         );
     }
 
-    public function testDeserializeNameContainingADelimiter()
+    /**
+     * Unleash only allows URL-friendly names, but bootstrapped names aren't validated.
+     *
+     * @dataProvider namesNeedingEscapingData
+     */
+    public function testSerializeDeserializeNamesNeedingEscaping(string $featureName, string $variantName)
     {
         $instance = new DefaultMetricsBucketSerializer();
 
-        $bucket = $instance->deserialize('1700000000;we:ird:1:~:2;1700000060');
+        $bucket = new MetricsBucket(new DateTimeImmutable('@1700000000'));
+        for ($i = 0; $i < 3; ++$i) {
+            $bucket->addToggle(new MetricsBucketToggle(
+                new DefaultFeature($featureName, true, []),
+                true,
+                new DefaultVariant($variantName, true)
+            ));
+        }
 
-        self::assertCount(1, $bucket->getToggles());
-        self::assertSame('we', $bucket->getToggles()[0]->getFeature()->getName());
+        $deserialized = $instance->deserialize($instance->serialize($bucket));
+
+        self::assertCount(3, $deserialized->getToggles());
+        self::assertSame($featureName, $deserialized->getToggles()[0]->getFeature()->getName());
+        self::assertSame($variantName, $deserialized->getToggles()[0]->getVariant()->getName());
+    }
+
+    public function namesNeedingEscapingData(): iterable
+    {
+        yield ['we:ird', 'a:b'];
+        yield ['a,b;c', 'd;e,f'];
+        yield ['100%', '%3A'];
+        yield ['~', '~'];
+        yield ['~', '%7E'];
+    }
+
+    public function testSerializeEscapesOnlyWhatItMustSoValidNamesAreUnchanged()
+    {
+        $instance = new DefaultMetricsBucketSerializer();
+
+        $bucket = new MetricsBucket(new DateTimeImmutable('@1700000000'));
+        $bucket->addToggle(new MetricsBucketToggle(
+            new DefaultFeature("a-Z_0.9!~*'()", true, []),
+            true,
+            new DefaultVariant("v-Z_0.9!~*'()", true)
+        ));
+
+        self::assertSame("1700000000;a-Z_0.9!~*'():1:v-Z_0.9!~*'():1;~", $instance->serialize($bucket));
     }
 
     public function testSerializeDeserializePreservesCountsAndInterval()
@@ -230,81 +269,33 @@ final class DefaultMetricsBucketSerializerTest extends TestCase
     }
 
     /**
-     * @dataProvider unreadableIntervalData
+     * @dataProvider invalidData
      */
-    public function testDeserializeUnreadableInterval(string $serialized)
+    public function testDeserializeInvalidValueThrows(string $serialized, string $expectedMessage)
     {
         $instance = new DefaultMetricsBucketSerializer();
 
-        self::assertSame([], $instance->deserialize($serialized)->getToggles());
+        $this->expectException(InvalidValueException::class);
+        $this->expectExceptionMessage($expectedMessage);
+        $instance->deserialize($serialized);
     }
 
-    public function unreadableIntervalData(): iterable
+    public function invalidData(): iterable
     {
-        yield [''];
-        yield ['garbage'];
-        yield ['{"start":"2023-11-14T22:13:20+00:00"}'];
-        yield ['1700000000'];
-        yield ['1700000000;test:1:~:1'];
-        yield ['1700000000;test:1:~:1;1700000060;extra'];
-        yield ['not-a-timestamp;;~'];
-        yield ['1700000000;;not-a-timestamp'];
-    }
-
-    /**
-     * The bucket keeps its start date so the interval can still elapse and be sent.
-     *
-     * @dataProvider unusableEntryData
-     */
-    public function testDeserializeSkipsAnUnusableEntryAndKeepsTheInterval(string $serialized)
-    {
-        $instance = new DefaultMetricsBucketSerializer();
-
-        $bucket = $instance->deserialize($serialized);
-
-        self::assertSame([], $bucket->getToggles());
-        self::assertSame(1700000000, $bucket->getStartDate()->getTimestamp());
-    }
-
-    public function unusableEntryData(): iterable
-    {
-        yield ['1700000000;test;~'];
-        yield ['1700000000;test:1;~'];
-        yield ['1700000000;test:1:~:500001;~'];
-    }
-
-    public function testDeserializeKeepsTheEntriesAroundAnOversizedOne()
-    {
-        $instance = new DefaultMetricsBucketSerializer();
-
-        $bucket = $instance->deserialize('1700000000;absurd:1:~:999999999,real:1:~:3;~');
-
-        self::assertCount(3, $bucket->getToggles());
-        self::assertSame('real', $bucket->getToggles()[0]->getFeature()->getName());
-    }
-
-    public function testTheExpansionLimitAppliesAcrossEntries()
-    {
-        $instance = new DefaultMetricsBucketSerializer(10);
-
-        $bucket = $instance->deserialize('1700000000;first:1:~:4,second:1:~:7,third:1:~:6;~');
-
-        // first fits, second would reach 11, third fits in what first left
-        self::assertCount(10, $bucket->getToggles());
-        self::assertSame(['first', 'third'], array_values(array_unique(array_map(
-            static function (MetricsBucketToggle $toggle): string {
-                return $toggle->getFeature()->getName();
-            },
-            $bucket->getToggles()
-        ))));
-    }
-
-    public function testTheExpansionLimitIsConfigurable()
-    {
-        $serialized = '1700000000;test:1:~:10;~';
-
-        self::assertCount(10, (new DefaultMetricsBucketSerializer(10))->deserialize($serialized)->getToggles());
-        self::assertSame([], (new DefaultMetricsBucketSerializer(9))->deserialize($serialized)->getToggles());
+        yield ['', "expected 3 ';'-separated parts, got 1"];
+        yield ['{"start":"2023-11-14T22:13:20+00:00"}', "expected 3 ';'-separated parts, got 1"];
+        yield ['1700000000;test:1:~:1', "expected 3 ';'-separated parts, got 2"];
+        yield ['1700000000;test:1:~:1;1700000060;extra', "expected 3 ';'-separated parts, got 4"];
+        yield ['not-a-timestamp;;~', "start 'not-a-timestamp' is not a timestamp"];
+        yield ['1700000000;;not-a-timestamp', "end 'not-a-timestamp' is not a timestamp"];
+        yield ['1700000000;test;~', "entry 'test': expected 3 or 4 ':'-separated fields"];
+        yield ['1700000000;test:1;~', "entry 'test:1': expected 3 or 4 ':'-separated fields"];
+        yield ['1700000000;test:1:~:1:2;~', "entry 'test:1:~:1:2': expected 3 or 4 ':'-separated fields"];
+        yield ['1700000000;real:1:~:1,;~', "entry '': expected 3 or 4 ':'-separated fields"];
+        yield ['1700000000;test:yes:~:1;~', "entry 'test:yes:~:1': outcome must be 1 or 0"];
+        yield ['1700000000;test:1:~:many;~', "entry 'test:1:~:many': count must be a positive integer"];
+        yield ['1700000000;test:1:~:0;~', "entry 'test:1:~:0': count must be a positive integer"];
+        yield ['1700000000;test:1:~:-1;~', "entry 'test:1:~:-1': count must be a positive integer"];
     }
 
     private function bucketWithRepeatedEvaluations(int $evaluations): MetricsBucket

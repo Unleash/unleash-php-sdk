@@ -8,6 +8,9 @@ use Unleash\Client\Configuration\UnleashConfiguration;
 use Unleash\Client\DTO\Feature;
 use Unleash\Client\DTO\Variant;
 use Unleash\Client\Enum\CacheKey;
+use Unleash\Client\Event\MetricsBucketDeserializationFailedEvent;
+use Unleash\Client\Event\UnleashEvents;
+use Unleash\Client\Exception\InvalidValueException;
 
 final readonly class DefaultMetricsHandler implements MetricsHandler
 {
@@ -41,7 +44,7 @@ final readonly class DefaultMetricsHandler implements MetricsHandler
         if ($cache->has(CacheKey::METRICS_BUCKET)) {
             $bucket = $cache->get(CacheKey::METRICS_BUCKET);
             if (is_string($bucket)) {
-                $bucket = $this->configuration->getMetricsBucketSerializer()->deserialize($bucket);
+                $bucket = $this->deserialize($bucket);
             }
             assert($bucket instanceof MetricsBucket || $bucket === null);
         }
@@ -49,6 +52,20 @@ final readonly class DefaultMetricsHandler implements MetricsHandler
         $bucket ??= new MetricsBucket(new DateTimeImmutable());
 
         return $bucket;
+    }
+
+    private function deserialize(string $serialized): ?MetricsBucket
+    {
+        try {
+            return $this->configuration->getMetricsBucketSerializer()->deserialize($serialized);
+        } catch (InvalidValueException $exception) {
+            $this->configuration->getEventDispatcher()->dispatch(
+                new MetricsBucketDeserializationFailedEvent($exception, $serialized),
+                UnleashEvents::METRICS_BUCKET_DESERIALIZATION_FAILED,
+            );
+
+            return null;
+        }
     }
 
     private function shouldSend(MetricsBucket $bucket): bool
