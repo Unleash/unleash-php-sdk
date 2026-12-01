@@ -107,8 +107,7 @@ final class DefaultMetricsBucketSerializerTest extends TestCase
     }
 
     /**
-     * Entries without a count are what previous versions wrote, and mean one evaluation, so a
-     * bucket stored before an upgrade is read in full rather than discarded.
+     * Entries without a count (written by previous versions) mean one evaluation.
      *
      * @dataProvider previousFormatData
      */
@@ -140,10 +139,6 @@ final class DefaultMetricsBucketSerializerTest extends TestCase
         ];
     }
 
-    /**
-     * A payload written now has to stay readable by versions that don't know about counts: they
-     * see one evaluation per entry, which under-counts the interval they flush but doesn't throw.
-     */
     public function testSerializeKeepsTheShapeOfThePreviousFormat()
     {
         $instance = new DefaultMetricsBucketSerializer();
@@ -160,11 +155,6 @@ final class DefaultMetricsBucketSerializerTest extends TestCase
         );
     }
 
-    /**
-     * One entry per feature, outcome and variant combination, so a feature evaluated both ways
-     * takes two entries and a variant adds one each. The number of entries is bounded by how the
-     * features are configured, not by how often they are evaluated, which is the point.
-     */
     public function testSerializeWritesOneEntryPerOutcomeAndVariantCombination()
     {
         $instance = new DefaultMetricsBucketSerializer();
@@ -193,10 +183,6 @@ final class DefaultMetricsBucketSerializerTest extends TestCase
         );
     }
 
-    /**
-     * A name containing a delimiter has never round tripped through this format. It has to stay
-     * the way it was, though: nonsense counts rather than an exception.
-     */
     public function testDeserializeNameContainingADelimiter()
     {
         $instance = new DefaultMetricsBucketSerializer();
@@ -244,9 +230,6 @@ final class DefaultMetricsBucketSerializerTest extends TestCase
     }
 
     /**
-     * A payload whose interval boundaries are unreadable must not throw inside a metrics flush,
-     * losing at most the counts of the current interval.
-     *
      * @dataProvider unreadableIntervalData
      */
     public function testDeserializeUnreadableInterval(string $serialized)
@@ -269,9 +252,7 @@ final class DefaultMetricsBucketSerializerTest extends TestCase
     }
 
     /**
-     * A suspect entry costs its own counts, not the interval: the bucket keeps its real start
-     * date, so a caller can still tell that the interval has elapsed and send it. Resetting the
-     * start date would leave the interval permanently incomplete and stop metrics being sent.
+     * The bucket keeps its start date so the interval can still elapse and be sent.
      *
      * @dataProvider unusableEntryData
      */
@@ -287,17 +268,11 @@ final class DefaultMetricsBucketSerializerTest extends TestCase
 
     public function unusableEntryData(): iterable
     {
-        // an entry that isn't a feature, an outcome and a variant
         yield ['1700000000;test;~'];
         yield ['1700000000;test:1;~'];
-        // more evaluations than the limit allows to be expanded
         yield ['1700000000;test:1:~:500001;~'];
     }
 
-    /**
-     * An entry over the limit is skipped on its own. The limit exists so a corrupt count can't
-     * expand into hundreds of MB of records, which is no reason to lose the entries either side.
-     */
     public function testDeserializeKeepsTheEntriesAroundAnOversizedOne()
     {
         $instance = new DefaultMetricsBucketSerializer();
@@ -308,10 +283,6 @@ final class DefaultMetricsBucketSerializerTest extends TestCase
         self::assertSame('real', $bucket->getToggles()[0]->getFeature()->getName());
     }
 
-    /**
-     * The budget is the whole bucket's, not each entry's, so an entry is skipped once what came
-     * before it has used the allowance up — and what came before it is kept.
-     */
     public function testTheExpansionLimitAppliesAcrossEntries()
     {
         $instance = new DefaultMetricsBucketSerializer(10);
@@ -321,15 +292,13 @@ final class DefaultMetricsBucketSerializerTest extends TestCase
         // first fits, second would reach 11, third fits in what first left
         self::assertCount(10, $bucket->getToggles());
         self::assertSame(['first', 'third'], array_values(array_unique(array_map(
-            static fn (MetricsBucketToggle $toggle): string => $toggle->getFeature()->getName(),
-            $bucket->getToggles(),
+            static function (MetricsBucketToggle $toggle): string {
+                return $toggle->getFeature()->getName();
+            },
+            $bucket->getToggles()
         ))));
     }
 
-    /**
-     * Only the consumer knows what its memory limit and request budget can absorb, so the limit
-     * is theirs to set.
-     */
     public function testTheExpansionLimitIsConfigurable()
     {
         $serialized = '1700000000;test:1:~:10;~';
