@@ -184,54 +184,6 @@ final class DefaultMetricsBucketSerializerTest extends TestCase
         );
     }
 
-    /**
-     * Unleash only allows URL-friendly names, but bootstrapped names aren't validated.
-     *
-     * @dataProvider namesNeedingEscapingData
-     */
-    public function testSerializeDeserializeNamesNeedingEscaping(string $featureName, string $variantName)
-    {
-        $instance = new DefaultMetricsBucketSerializer();
-
-        $bucket = new MetricsBucket(new DateTimeImmutable('@1700000000'));
-        for ($i = 0; $i < 3; ++$i) {
-            $bucket->addToggle(new MetricsBucketToggle(
-                new DefaultFeature($featureName, true, []),
-                true,
-                new DefaultVariant($variantName, true)
-            ));
-        }
-
-        $deserialized = $instance->deserialize($instance->serialize($bucket));
-
-        self::assertCount(3, $deserialized->getToggles());
-        self::assertSame($featureName, $deserialized->getToggles()[0]->getFeature()->getName());
-        self::assertSame($variantName, $deserialized->getToggles()[0]->getVariant()->getName());
-    }
-
-    public function namesNeedingEscapingData(): iterable
-    {
-        yield ['we:ird', 'a:b'];
-        yield ['a,b;c', 'd;e,f'];
-        yield ['100%', '%3A'];
-        yield ['~', '~'];
-        yield ['~', '%7E'];
-    }
-
-    public function testSerializeEscapesOnlyWhatItMustSoValidNamesAreUnchanged()
-    {
-        $instance = new DefaultMetricsBucketSerializer();
-
-        $bucket = new MetricsBucket(new DateTimeImmutable('@1700000000'));
-        $bucket->addToggle(new MetricsBucketToggle(
-            new DefaultFeature("a-Z_0.9!~*'()", true, []),
-            true,
-            new DefaultVariant("v-Z_0.9!~*'()", true)
-        ));
-
-        self::assertSame("1700000000;a-Z_0.9!~*'():1:v-Z_0.9!~*'():1;~", $instance->serialize($bucket));
-    }
-
     public function testSerializeDeserializePreservesCountsAndInterval()
     {
         $instance = new DefaultMetricsBucketSerializer();

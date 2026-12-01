@@ -17,20 +17,14 @@ final readonly class DefaultMetricsBucketSerializer implements MetricsBucketSeri
 {
     private const NO_VARIANT = '~';
 
-    /**
-     * Unleash only allows URL-friendly names, so none of these appear in names from the server,
-     * but bootstrapped names aren't validated.
-     */
-    private const ESCAPES = ['%' => '%25', ':' => '%3A', ',' => '%2C', ';' => '%3B'];
-
     #[Override]
     public function serialize(MetricsBucket $bucket): string
     {
         $counts = [];
         foreach ($bucket->getToggles() as $toggle) {
-            $entry = $this->escape($toggle->getFeature()->getName());
+            $entry = $toggle->getFeature()->getName();
             $entry .= $toggle->isSuccess() ? ':1:' : ':0:';
-            $entry .= $this->escapeVariant($toggle->getVariant()?->getName());
+            $entry .= $toggle->getVariant()?->getName() ?? self::NO_VARIANT;
             $counts[$entry] ??= 0;
             ++$counts[$entry];
         }
@@ -101,8 +95,8 @@ final readonly class DefaultMetricsBucketSerializer implements MetricsBucketSeri
             throw new InvalidValueException("Invalid metrics bucket entry '{$entry}': count must be a positive integer");
         }
 
-        $feature = new DefaultFeature(name: $this->unescape($featureName), enabled: true, strategies: []);
-        $variant = $variantName === self::NO_VARIANT ? null : new DefaultVariant($this->unescape($variantName), true);
+        $feature = new DefaultFeature(name: $featureName, enabled: true, strategies: []);
+        $variant = $variantName === self::NO_VARIANT ? null : new DefaultVariant($variantName, true);
 
         for ($i = 0; $i < (int) $count; ++$i) {
             $bucket->addToggle(new MetricsBucketToggle(
@@ -111,24 +105,5 @@ final readonly class DefaultMetricsBucketSerializer implements MetricsBucketSeri
                 variant: $variant,
             ));
         }
-    }
-
-    private function escapeVariant(?string $variantName): string
-    {
-        return match ($variantName) {
-            null => self::NO_VARIANT,
-            self::NO_VARIANT => '%7E',
-            default => $this->escape($variantName),
-        };
-    }
-
-    private function escape(string $name): string
-    {
-        return strtr($name, self::ESCAPES);
-    }
-
-    private function unescape(string $name): string
-    {
-        return strtr($name, array_flip(self::ESCAPES) + ['%7E' => self::NO_VARIANT]);
     }
 }
