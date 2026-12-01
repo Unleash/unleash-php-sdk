@@ -33,6 +33,13 @@ final class UnleashEvents
     public const string FETCHING_DATA_FAILED = 'unleash.event.server.fetching_failed';
 
     /**
+     * Triggered when the cached metrics bucket can't be read. The bucket is discarded and a new one started.
+     *
+     * @Event("Unleash\Client\Event\MetricsBucketDeserializationFailedEvent")
+     */
+    public const string METRICS_BUCKET_DESERIALIZATION_FAILED = 'unleash.event.metrics.deserialization_failed';
+
+    /**
      * Triggered when feature has impression data enabled.
      *
      * @Event("Unleash\Client\Event\ImpressionDataEvent")
