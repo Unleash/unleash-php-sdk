@@ -42,9 +42,10 @@ final class UnleashContext implements Context
     #[Override]
     public function getIpAddress(): ?string
     {
-        assert(is_string($_SERVER['REMOTE_ADDR']) || $_SERVER['REMOTE_ADDR'] === null);
+        $ipAddress = $this->ipAddress ?? $_SERVER['REMOTE_ADDR'] ?? null;
+        assert(is_string($ipAddress) || $ipAddress === null);
 
-        return $this->ipAddress ?? $_SERVER['REMOTE_ADDR'] ?? null;
+        return $ipAddress;
     }
 
     #[Override]
