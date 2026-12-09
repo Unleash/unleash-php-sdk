@@ -76,6 +76,25 @@ final class UnleashContextTest extends AbstractHttpClientTestCase
         self::assertEquals('127.0.0.1', $context->findContextValue(ContextField::IP_ADDRESS));
     }
 
+    public function testGetIpAddressWithoutRemoteAddrDoesNotWarnWithAssertionsEnabled()
+    {
+        if (ini_get('zend.assertions') === '-1') {
+            self::markTestSkipped('zend.assertions is -1, so assertions can only be enabled in php.ini');
+        }
+
+        unset($_SERVER['REMOTE_ADDR']);
+        $previous = ini_set('zend.assertions', '1');
+
+        try {
+            self::assertNull((new UnleashContext())->getIpAddress());
+            self::assertSame('1.2.3.4', (new UnleashContext(null, '1.2.3.4'))->getIpAddress());
+        } finally {
+            if ($previous !== false) {
+                ini_set('zend.assertions', $previous);
+            }
+        }
+    }
+
     public function testHasMatchingFieldValue()
     {
         unset($_SERVER['REMOTE_ADDR']);
