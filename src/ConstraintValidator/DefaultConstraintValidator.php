@@ -3,6 +3,7 @@
 namespace Unleash\Client\ConstraintValidator;
 
 use Override;
+use TypeError;
 use Unleash\Client\Configuration\Context;
 use Unleash\Client\ConstraintValidator\Operator\Date\DateAfterOperatorValidator;
 use Unleash\Client\ConstraintValidator\Operator\Date\DateBeforeOperatorValidator;
@@ -31,7 +32,16 @@ final class DefaultConstraintValidator implements ConstraintValidator
     public function validateConstraint(Constraint $constraint, Context $context): bool
     {
         $field = $constraint->getContextName();
-        $currentValue = $context->findContextValue($field) ?? '';
+
+        try {
+            $currentValue = $context->findContextValue($field) ?? '';
+        } catch (TypeError) {
+            // The context holds a value that isn't a string, e.g. an array passed to the
+            // UnleashContext constructor, and the lookup refuses to return it. Such a value
+            // cannot satisfy any constraint and, just like a failing validator, it must not be
+            // inverted to true.
+            return false;
+        }
 
         $callback = $this->getValidationCallback($constraint->getOperator());
         $valueToPass = $constraint->getSingleValue() !== null
