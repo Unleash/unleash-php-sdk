@@ -429,4 +429,141 @@ final class ConstraintTest extends AbstractHttpClientTestCase
 
         self::assertTrue($this->instance->isEnabled('test'));
     }
+
+    /**
+     * @dataProvider stringOperatorProvider
+     */
+    public function testCaseInsensitiveStringConstraintRejectsArrayContextValue(string $operator)
+    {
+        $this->pushFeatureWithConstraint([
+            'contextName' => 'custom',
+            'operator' => $operator,
+            'value' => 'foo',
+            'caseInsensitive' => true,
+        ]);
+
+        $context = new UnleashContext(customContext: ['custom' => ['Foo', 'bar']]);
+
+        self::assertFalse($this->instance->isEnabled('test', $context));
+    }
+
+    /**
+     * @dataProvider stringOperatorProvider
+     */
+    public function testCaseSensitiveStringConstraintRejectsArrayContextValue(string $operator)
+    {
+        $this->pushFeatureWithConstraint([
+            'contextName' => 'custom',
+            'operator' => $operator,
+            'value' => 'foo',
+        ]);
+
+        $context = new UnleashContext(customContext: ['custom' => ['foo', 'bar']]);
+
+        self::assertFalse($this->instance->isEnabled('test', $context));
+    }
+
+    /**
+     * @dataProvider stringOperatorProvider
+     */
+    public function testInvertedCaseInsensitiveStringConstraintRejectsArrayContextValue(string $operator)
+    {
+        $this->pushFeatureWithConstraint([
+            'contextName' => 'custom',
+            'operator' => $operator,
+            'value' => 'foo',
+            'inverted' => true,
+            'caseInsensitive' => true,
+        ]);
+
+        $context = new UnleashContext(customContext: ['custom' => ['Foo', 'bar']]);
+
+        self::assertFalse($this->instance->isEnabled('test', $context));
+    }
+
+    public function testCaseInsensitiveNotInListConstraintRejectsArrayContextValue()
+    {
+        $this->pushFeatureWithConstraint([
+            'contextName' => 'custom',
+            'operator' => ConstraintOperator::NOT_IN_LIST,
+            'values' => ['foo', 'baz'],
+            'caseInsensitive' => true,
+        ]);
+
+        $context = new UnleashContext(customContext: ['custom' => ['Foo', 'bar']]);
+
+        self::assertFalse($this->instance->isEnabled('test', $context));
+    }
+
+    public function testCaseInsensitiveStringConstraintRejectsArrayContextValueWithNonStringItems()
+    {
+        $this->pushFeatureWithConstraint([
+            'contextName' => 'custom',
+            'operator' => ConstraintOperator::STRING_CONTAINS,
+            'value' => '1',
+            'caseInsensitive' => true,
+        ]);
+
+        $context = new UnleashContext(customContext: ['custom' => [1, 2]]);
+
+        self::assertFalse($this->instance->isEnabled('test', $context));
+    }
+
+    public function testCaseInsensitiveStringConstraintStillMatchesStringContextValue()
+    {
+        $this->pushFeatureWithConstraint([
+            'contextName' => 'custom',
+            'operator' => ConstraintOperator::STRING_CONTAINS,
+            'value' => 'FOO',
+            'caseInsensitive' => true,
+        ]);
+
+        $context = new UnleashContext(customContext: ['custom' => 'foobar']);
+
+        self::assertTrue($this->instance->isEnabled('test', $context));
+    }
+
+    public function testCaseInsensitiveNotInListConstraintStillMatchesStringContextValue()
+    {
+        $this->pushFeatureWithConstraint([
+            'contextName' => 'custom',
+            'operator' => ConstraintOperator::NOT_IN_LIST,
+            'values' => ['foo', 'baz'],
+            'caseInsensitive' => true,
+        ]);
+
+        $context = new UnleashContext(customContext: ['custom' => 'BAR']);
+
+        self::assertTrue($this->instance->isEnabled('test', $context));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public function stringOperatorProvider(): iterable
+    {
+        yield 'starts with' => [ConstraintOperator::STRING_STARTS_WITH];
+        yield 'ends with' => [ConstraintOperator::STRING_ENDS_WITH];
+        yield 'contains' => [ConstraintOperator::STRING_CONTAINS];
+    }
+
+    private function pushFeatureWithConstraint(array $constraint): void
+    {
+        $this->pushResponse([
+            'version' => 1,
+            'features' => [
+                [
+                    'name' => 'test',
+                    'description' => '',
+                    'enabled' => true,
+                    'strategies' => [
+                        [
+                            'name' => 'default',
+                            'constraints' => [$constraint],
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+    }
 }
